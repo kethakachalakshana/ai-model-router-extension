@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>AI Model Router</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 268px;
+      margin: 0;
+      padding: 12px;
+      background: #111827;
+      color: #f3f4f6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-weight: 700;
+      font-size: 13px;
+      color: #fbbf24;
+    }
+    .card {
+      background: #1f2937;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-row input {
+      width: 15px;
+      height: 15px;
+      accent-color: #3b82f6;
+      cursor: pointer;
+    }
+    .ai-badge-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+    }
+    .ai-pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.14);
+      color: #34d399;
+    }
+    details.adv-box {
+      margin-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      padding-top: 6px;
+    }
+    details.adv-box summary {
+      font-size: 10px;
+      color: #9ca3af;
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+    }
+    details.adv-box summary:hover { color: #e5e7eb; }
+    .key-row {
+      display: flex;
+      gap: 5px;
+      margin-top: 6px;
+    }
+    .key-row input {
+      flex: 1;
+      min-width: 0;
+      padding: 5px 7px;
+      border-radius: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: #111827;
+      color: #f3f4f6;
+      font-size: 11px;
+    }
+    .key-row button {
+      flex: none;
+      padding: 5px 10px;
+      font-size: 11px;
+    }
+    .key-hint {
+      font-size: 9.5px;
+      color: #9ca3af;
+      margin-top: 5px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .key-hint a {
+      color: #60a5fa;
+      text-decoration: none;
+    }
+    .key-hint a:hover { text-decoration: underline; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 6px;
+      text-align: center;
+    }
+    .stat-box {
+      background: #111827;
+      border-radius: 6px;
+      padding: 5px 4px;
+    }
+    .stat-val {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .stat-lbl {
+      font-size: 9.5px;
+      color: #9ca3af;
+    }
+    .c-simple { color: #34d399; }
+    .c-medium { color: #fbbf24; }
+    .c-high { color: #f87171; }
+    .usage-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: #9ca3af;
+      margin-bottom: 6px;
+    }
+    .usage-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      margin-top: 4px;
+    }
+    .usage-sub {
+      font-size: 9.5px;
+      color: #9ca3af;
+      margin-top: 2px;
+    }
+    .mini-track {
+      width: 100%;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .mini-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      transition: width 0.25s ease, background-color 0.25s ease;
+    }
+    .btn-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    button {
+      flex: 1;
+      padding: 7px 8px;
+      border: none;
+      border-radius: 6px;
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-primary { background: #2563eb; }
+    .btn-muted { background: #374151; }
+    .btn-inline {
+      flex: none;
+      padding: 2px 7px;
+      font-size: 10px;
+      background: #374151;
+      border-radius: 5px;
+    }
+    .btn-small {
+      background: transparent;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #9ca3af;
+      font-size: 10px;
+      padding: 4px 6px;
+      margin-top: 6px;
+      width: 100%;
+    }
+    .btn-small:hover {
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span class="title">⚡ AI Model Router</span>
+    <span id="total-count" style="color:#9ca3af; font-size:11px;">0 prompts</span>
+  </div>
+
+  <div class="card">
+    <label class="toggle-row">
+      <span>Auto-Switch on Send</span>
+      <input type="checkbox" id="popup-auto-cb" />
+    </label>
+  </div>
+
+  <div class="card">
+    <div class="ai-badge-row">
+      <span style="color:#d1d5db;">Smart Routing</span>
+      <span id="ai-mode-pill" class="ai-pill">⚡ Cloud AI Active</span>
+    </div>
+    <details class="adv-box">
+      <summary>⚙ Advanced: Use your own Groq key (Optional)</summary>
+      <div class="key-row">
+        <input type="password" id="groq-key-input" placeholder="gsk_... (leave empty for Cloud AI)" autocomplete="off" />
+        <button id="save-key-btn" class="btn-primary" type="button">Save</button>
+      </div>
+      <div class="key-hint">
+        <span id="key-status">Using Zero-Setup Cloud AI</span>
+        <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Get free key ↗</a>
+      </div>
+    </details>
+  </div>
+
+  <div class="card">
+    <div class="usage-head">
+      <span>Gemini Real Usage</span>
+      <button id="sync-usage-btn" class="btn-inline" type="button">↻ Sync</button>
+    </div>
+    <div id="usage-body" style="font-size:10.5px; color:#9ca3af;">
+      Open Gemini to sync usage.
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:10.5px; color:#9ca3af;">Routed Prompts</div>
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-val c-simple" id="stat-simple">0</div>
+        <div class="stat-lbl">SIMPLE</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val c-medium" id="stat-medium">0</div>
+        <div class="stat-lbl">MEDIUM</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-val c-high" id="stat-high">0</div>
+        <div class="stat-lbl">HIGH</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="btn-row">
+    <button id="toggle-hud-btn" class="btn-muted" type="button">Hide HUD</button>
+    <button id="rescan-btn" class="btn-primary" type="button">↻ Scan</button>
+  </div>
+  <button id="reset-stats-btn" class="btn-small" type="button">Reset Stats</button>
+
+  <script src="popup.js"></script>
+</body>
+</html>

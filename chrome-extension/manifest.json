@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "AI Model Router — Smart Auto-Switcher",
+  "version": "2.4.0",
+  "description": "Automatically routes Gemini & ChatGPT prompts to the right AI model tier (Simple, Medium, High) in English, Sinhala, and Singlish.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": [
+    "https://ai-model-router-api.kethakachalkshna.workers.dev/*",
+    "https://api.groq.com/*",
+    "https://gemini.google.com/*",
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "AI Model Router",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*"
+      ],
+      "js": ["classifier.js", "content.js"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

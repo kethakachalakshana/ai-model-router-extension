@@ -1,0 +1,18 @@
+# Environment & Secrets
+.env
+*.env
+
+# Python Virtual Environment & Cache
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Build / Release artifacts (upload zip to GitHub Releases instead)
+*.zip
+*.log

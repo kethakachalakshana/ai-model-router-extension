@@ -1,0 +1,255 @@
+#ai-router-hud {
+  position: fixed;
+  bottom: 12px;
+  right: 12px;
+  width: 228px;
+  background: rgba(17, 24, 39, 0.92);
+  backdrop-filter: blur(8px);
+  color: #f3f4f6;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  line-height: 1.3;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  z-index: 999999;
+  opacity: 0.92;
+  transition: opacity 0.15s ease;
+}
+
+#ai-router-hud:hover {
+  opacity: 1;
+}
+
+#ai-router-hud .router-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+
+#ai-router-hud .router-title {
+  font-weight: 700;
+  font-size: 11px;
+  color: #fbbf24;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#ai-router-hud #router-rescan-btn,
+#ai-router-hud #router-min-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #d1d5db;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10px;
+  line-height: 1.2;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+#ai-router-hud #router-rescan-btn {
+  margin-left: auto;
+}
+
+#ai-router-hud #router-rescan-btn:hover,
+#ai-router-hud #router-min-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+#ai-router-hud .router-badge {
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+#ai-router-hud .tier-IDLE {
+  background: #374151;
+  color: #d1d5db;
+}
+
+#ai-router-hud .tier-SIMPLE {
+  background: #065f46;
+  color: #a7f3d0;
+}
+
+#ai-router-hud .tier-MEDIUM {
+  background: #d97706;
+  color: #fffbeb;
+}
+
+#ai-router-hud .tier-HIGH {
+  background: #dc2626;
+  color: #fef2f2;
+}
+
+#ai-router-hud .router-meta {
+  font-size: 10px;
+  color: #e5e7eb;
+  margin-bottom: 6px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+#ai-router-hud .router-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+#ai-router-hud .router-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #e5e7eb;
+  cursor: pointer;
+  user-select: none;
+}
+
+#ai-router-hud .router-toggle input[type="checkbox"] {
+  appearance: auto !important;
+  -webkit-appearance: checkbox !important;
+  display: inline-block !important;
+  position: static !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  width: 13px !important;
+  height: 13px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  accent-color: #3b82f6;
+  cursor: pointer;
+}
+
+#ai-router-hud #router-switch-btn {
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+
+#ai-router-hud #router-switch-btn:hover {
+  background: #1d4ed8;
+}
+
+#ai-router-hud .router-status {
+  font-size: 9.5px;
+  color: #9ca3af;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Real Usage Limit Progress Bars */
+#ai-router-hud .router-usage-wrap {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#ai-router-hud .router-usage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 9px;
+  color: #9ca3af;
+  margin-bottom: 3px;
+}
+
+#ai-router-hud .router-usage-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+#ai-router-hud #router-usage-sync-btn {
+  background: transparent;
+  border: none;
+  color: #9ca3af;
+  font-size: 10px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+#ai-router-hud #router-usage-sync-btn:hover {
+  color: #ffffff;
+}
+
+#ai-router-hud .router-usage-track {
+  width: 100%;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+#ai-router-hud .router-usage-track.weekly-track {
+  height: 3px;
+}
+
+#ai-router-hud .router-usage-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  transition: width 0.3s ease, background-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+#ai-router-hud .router-usage-fill.usage-green {
+  background: #10b981;
+}
+
+#ai-router-hud .router-usage-fill.usage-amber {
+  background: #f59e0b;
+}
+
+#ai-router-hud .router-usage-fill.usage-red {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.75);
+}
+
+/* Completely hidden via toolbar popup */
+#ai-router-hud.hud-hidden {
+  display: none !important;
+}
+
+/* Minimized floating pill */
+#ai-router-hud.hud-minimized {
+  width: auto !important;
+  padding: 5px 9px !important;
+  border-radius: 999px !important;
+  cursor: pointer;
+}
+
+#ai-router-hud.hud-minimized .router-header {
+  margin-bottom: 0 !important;
+  gap: 6px !important;
+}
+
+#ai-router-hud.hud-minimized .router-meta,
+#ai-router-hud.hud-minimized .router-actions,
+#ai-router-hud.hud-minimized .router-status,
+#ai-router-hud.hud-minimized .router-usage-wrap,
+#ai-router-hud.hud-minimized #router-rescan-btn,
+#ai-router-hud.hud-minimized #router-min-btn {
+  display: none !important;
+}
