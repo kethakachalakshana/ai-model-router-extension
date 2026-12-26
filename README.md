@@ -5,6 +5,9 @@ A **zero-setup Chrome extension** that automatically routes your **Gemini** and 
 ![Version](https://img.shields.io/badge/version-2.4.0-blue)
 ![Manifest](https://img.shields.io/badge/Manifest-V3-green)
 ![Cloudflare Workers](https://img.shields.io/badge/Proxy-Cloudflare%20Workers-orange)
+![License](https://img.shields.io/badge/License-MIT-lightgrey)
+
+![AI Model Router HUD](assets/hud-demo.png)
 
 ## ✨ Features
 
@@ -48,21 +51,34 @@ A **zero-setup Chrome extension** that automatically routes your **Gemini** and 
 
 ## 📁 Project Structure
 
-    chrome-extension/
-    ├── manifest.json       # Manifest V3 config
-    ├── background.js       # Cloud proxy & Groq router service worker
-    ├── classifier.js       # Local fallback intent classifier
-    ├── content.js          # HUD overlay, prompt watcher & UI switcher
-    ├── popup.html          # Extension popup interface
-    ├── popup.js            # Popup controls, stats & usage meter
-    ├── styles.css          # HUD styling
-    └── icons/              # 16px, 48px, 128px extension icons
+    multilingual-ai-router/
+    ├── chrome-extension/
+    │   ├── manifest.json       # Manifest V3 config
+    │   ├── background.js       # Cloud proxy & Groq router service worker
+    │   ├── classifier.js       # Local fallback intent classifier
+    │   ├── content.js          # HUD overlay, prompt watcher & UI switcher
+    │   ├── popup.html          # Extension popup interface
+    │   ├── popup.js            # Popup controls, stats & usage meter
+    │   ├── styles.css          # HUD styling
+    │   └── icons/              # 16px, 48px, 128px extension icons
+    ├── app/                    # Python backend router & utilities
+    ├── dashboard/              # Monitoring / dashboard files
+    ├── assets/                 # README preview screenshots
+    ├── .env.example            # Environment variable template
+    ├── .gitignore              # Git ignore rules
+    ├── LICENSE                 # MIT License
+    ├── README.md               # Project documentation
+    └── requirements.txt        # Python dependencies
 
 ## 🔒 Privacy & Security
 
 - No prompt history or API keys are hardcoded in the extension.
 - Custom Groq keys (if provided) are stored locally in `chrome.storage.local`.
 - Prompts are only sent to the classifier proxy to determine the complexity tier (`SIMPLE` / `MEDIUM` / `HIGH`).
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE).
 
 ## 👨‍💻 Author
 
