@@ -16,3 +16,4 @@ Thumbs.db
 # Build / Release artifacts (upload zip to GitHub Releases instead)
 *.zip
 *.log
+*.db
