@@ -1,7 +1,8 @@
 (() => {
+  const ROUTER_VERSION = "v2.5.2";
   const HOST = window.location.hostname;
   const PLATFORM = HOST.includes("gemini") ? "Gemini" : "ChatGPT";
-  const STORAGE_KEY = `routerDynamicV4_${PLATFORM}`;
+  const STORAGE_KEY = `routerDynamicV52_${PLATFORM}`;
   const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
   let autoSwitchEnabled = false;
@@ -23,6 +24,7 @@
     mapping: null,
     models: [],
     subOptions: [],
+    capabilities: {},
     source: "default",
     updatedAt: 0
   };
@@ -68,6 +70,7 @@
   }
 
   function applyUsageBarColor(fillEl, pctEl, pct) {
+    if (!fillEl) return;
     fillEl.style.width = `${Math.min(100, Math.max(0, pct))}%`;
     fillEl.classList.remove("usage-green", "usage-amber", "usage-red");
 
@@ -367,6 +370,83 @@
     hud.classList.toggle("hud-minimized", hudMinimized);
   }
 
+  function normalize(str) {
+    return (str || "").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+
+  function stripParens(str) {
+    return normalize(str).replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function saveDynamicState() {
+    chrome.storage?.local?.set({ [STORAGE_KEY]: dynamicState });
+  }
+
+  function getTierIndex(tier, length) {
+    if (length <= 1) return 0;
+    if (tier === "SIMPLE") return 0;
+    if (tier === "HIGH") return length - 1;
+    return Math.floor(length / 2);
+  }
+
+  function sanitizeMapping(mapping, models = [], subOptions = []) {
+    if (!mapping) return mapping;
+    const hasDiscoveredSubs = Array.isArray(subOptions) && subOptions.length > 0;
+    const cleaned = {};
+
+    for (const tier of ["SIMPLE", "MEDIUM", "HIGH"]) {
+      const entry = mapping[tier];
+      if (!entry) continue;
+
+      let resolvedModel = entry.model;
+      let resolvedParent = entry.parent_menu || null;
+
+      if (resolvedModel && models.length > 0) {
+        const rawNorm = normalize(resolvedModel);
+        const strippedNorm = stripParens(resolvedModel);
+        const match =
+          models.find((m) => normalize(m.name) === rawNorm) ||
+          models.find((m) => normalize(m.name) === strippedNorm) ||
+          models.find((m) => strippedNorm && normalize(m.name).startsWith(strippedNorm)) ||
+          models.find((m) => rawNorm.startsWith(normalize(m.name)));
+        if (match) {
+          resolvedModel = match.name;
+          if (!resolvedParent && match.parent_menu) {
+            resolvedParent = match.parent_menu;
+          }
+        }
+      }
+
+      let subGroup = null;
+      let subOption = null;
+
+      if (hasDiscoveredSubs && entry.sub_group && entry.sub_option) {
+        const groupMatch = subOptions.find(
+          (g) => normalize(g.group) === normalize(entry.sub_group)
+        );
+        if (groupMatch && Array.isArray(groupMatch.options)) {
+          const optMatch = groupMatch.options.find(
+            (o) => normalize(o.name) === normalize(entry.sub_option)
+          );
+          if (optMatch) {
+            subGroup = groupMatch.group;
+            subOption = optMatch.name;
+          }
+        }
+      }
+
+      cleaned[tier] = {
+        ...entry,
+        model: resolvedModel,
+        parent_menu: resolvedParent,
+        sub_group: subGroup,
+        sub_option: subOption
+      };
+    }
+
+    return cleaned;
+  }
+
   if (chrome?.storage?.local) {
     chrome.storage.local.get(
       ["autoSwitch", "hudVisible", "hudMinimized", "realGeminiUsage", "dailyCounts", STORAGE_KEY],
@@ -379,7 +459,15 @@
         if (cb) cb.checked = autoSwitchEnabled;
 
         if (res[STORAGE_KEY]?.mapping) {
-          dynamicState = res[STORAGE_KEY];
+          dynamicState = {
+            capabilities: {},
+            ...res[STORAGE_KEY],
+            mapping: sanitizeMapping(
+              res[STORAGE_KEY].mapping,
+              res[STORAGE_KEY].models || [],
+              res[STORAGE_KEY].subOptions || []
+            )
+          };
         }
         if (res.realGeminiUsage) {
           realGeminiUsage = res.realGeminiUsage;
@@ -431,6 +519,7 @@
       applyHudVisibility();
     } else if (msg?.action === "triggerRescan") {
       lastAppliedSubKey = "";
+      dynamicState.capabilities = {};
       discoverAndMapModels(true);
     } else if (msg?.action === "triggerUsageSync") {
       if (!scrapeAndSaveGeminiUsage()) {
@@ -441,10 +530,6 @@
 
   function wait(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  function normalize(str) {
-    return (str || "").replace(/\s+/g, " ").trim().toLowerCase();
   }
 
   function isElementVisible(el, ignoreOpacity = false) {
@@ -459,10 +544,31 @@
 
   function getCleanButtonText(el) {
     if (!el) return "";
+
+    const aria = el.getAttribute?.("aria-label") || "";
+    const ariaMatch = aria.match(/open\s+mode\s+picker,\s*currently\s+(.+)$/i);
+    if (ariaMatch && ariaMatch[1]) {
+      return normalize(ariaMatch[1]);
+    }
+
+    const primary = el.querySelector?.(".picker-primary-text");
+    const secondary = el.querySelector?.(".picker-secondary-text");
+    if (primary) {
+      const parts = [primary.textContent || "", secondary?.textContent || ""]
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return normalize(parts.join(" "));
+    }
+
     const clone = el.cloneNode(true);
-    clone.querySelectorAll("mat-icon, svg, [fonticon], .mat-icon, .google-symbols").forEach((n) => n.remove());
+    clone.querySelectorAll("mat-icon, gem-icon, svg, [fonticon], .mat-icon, .google-symbols").forEach((n) => n.remove());
+    clone.querySelectorAll("span, div").forEach((n) => {
+      if (n.childElementCount === 0 && n.textContent) {
+        n.textContent = ` ${n.textContent} `;
+      }
+    });
     return normalize(clone.textContent || "")
-      .replace(/\b(keyboard_arrow_down|expand_more|arrow_drop_down|chevron_right|settings)\b/g, "")
+      .replace(/\b(keyboard_arrow_down|expand_more|expand_less|arrow_drop_down|chevron_right|settings)\b/g, "")
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -528,7 +634,7 @@
   function getModelPickerTokens(modelObj) {
     const tokens = [];
     const add = (str) => {
-      const n = normalize(str);
+      const n = stripParens(str);
       if (n.length >= 2 && n.length <= 30 && !tokens.includes(n)) {
         tokens.push(n);
       }
@@ -578,12 +684,12 @@
     hud.innerHTML = `
       <div class="router-header">
         <span class="router-title">⚡ ${PLATFORM}</span>
-        <button id="router-rescan-btn" type="button" title="Re-detect main models & sub-models">↻</button>
+        <button id="router-rescan-btn" type="button" title="Re-detect available models & sub-options">↻</button>
         <span id="router-tier-badge" class="router-badge tier-IDLE">IDLE</span>
         <button id="router-min-btn" type="button" title="Minimize to pill">–</button>
       </div>
       <div class="router-meta" id="router-meta-text">
-        Detecting ${PLATFORM} models & sub-models...
+        Detecting ${PLATFORM} models...
       </div>
       <div class="router-actions">
         <label class="router-toggle">
@@ -608,6 +714,7 @@
     document.getElementById("router-rescan-btn").addEventListener("click", async (e) => {
       e.stopPropagation();
       lastAppliedSubKey = "";
+      dynamicState.capabilities = {};
       await discoverAndMapModels(true);
     });
 
@@ -629,15 +736,23 @@
     document.getElementById("router-switch-btn").addEventListener("click", async () => {
       const activeEl = findActiveInput();
       const text = getPromptText(activeEl).trim();
-      if (!text) {
-        setStatus("Type a prompt first");
+
+      if (!dynamicState.mapping) await discoverAndMapModels(false);
+
+      if (text) {
+        setStatus("Analyzing intent...");
+        const result = await classifyWithAI(text);
+        applyResultToHUD(result);
+        attemptModelSwitch(result.tier, null);
         return;
       }
-      setStatus("Analyzing intent...");
-      if (!dynamicState.mapping) await discoverAndMapModels(false);
-      const result = await classifyWithAI(text);
-      applyResultToHUD(result);
-      attemptModelSwitch(result.tier, null);
+
+      if (lastTier && lastTier !== "IDLE") {
+        attemptModelSwitch(lastTier, null);
+        return;
+      }
+
+      setStatus("Type a prompt first");
     });
 
     applyHudVisibility();
@@ -722,7 +837,7 @@
     const silent = document.documentElement.classList.contains("ai-router-silent-scan");
     const primary = Array.from(
       document.querySelectorAll(
-        ".mat-mdc-menu-panel, [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]"
+        "gem-menu[data-test-id='gem-mode-menu'], .mat-mdc-menu-panel, [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]"
       )
     ).filter((node) => {
       if (node.closest("#ai-router-hud")) return false;
@@ -731,7 +846,7 @@
       if (r.width < 60 || r.height < 36) return false;
       return Boolean(
         node.querySelector(
-          "button, [role='menuitem'], [role='menuitemradio'], [role='option'], mat-option, .mat-mdc-menu-item, [mat-menu-item]"
+          "gem-menu-item, button, [role='menuitem'], [role='menuitemradio'], [role='option'], mat-option, .mat-mdc-menu-item, [mat-menu-item]"
         )
       );
     });
@@ -745,7 +860,7 @@
       if (r.width < 60 || r.height < 36) return false;
       return Boolean(
         node.querySelector(
-          "button, [role='menuitem'], [role='menuitemradio'], [role='option'], mat-option, .mat-mdc-menu-item, [mat-menu-item]"
+          "gem-menu-item, button, [role='menuitem'], [role='menuitemradio'], [role='option'], mat-option, .mat-mdc-menu-item, [mat-menu-item]"
         )
       );
     });
@@ -786,15 +901,11 @@
   function looksLikeModelLabel(txt) {
     if (!txt || txt.length < 2 || txt.length > 35) return false;
     return (
-      txt.includes("neon") ||
-      txt.includes("helium") ||
       txt === "auto" ||
       txt.includes("fast") ||
       txt.includes("flash") ||
       txt.includes("pro") ||
       txt.includes("thinking") ||
-      txt.includes("deeper") ||
-      txt.includes("everyday") ||
       txt.includes("chatgpt") ||
       txt.includes("gpt") ||
       txt.includes("gemini")
@@ -809,9 +920,14 @@
       "log in", "settings", "more", "help", "library", "customise", "customize"
     ];
 
-    const isUsablePickerBtn = (btn) => {
+    const isClickableBtn = (btn) => {
       if (!btn || btn.closest("#ai-router-hud") || isInsideSidebar(btn)) return false;
-      if (!isElementVisible(btn)) return false;
+      if (btn.disabled || btn.getAttribute("aria-disabled") === "true") return false;
+      return isElementVisible(btn);
+    };
+
+    const isUsablePickerBtn = (btn) => {
+      if (!isClickableBtn(btn)) return false;
       const r = btn.getBoundingClientRect();
       if (r.width < 24 || r.height < 18 || r.width > 280 || r.height > 75) return false;
       const txt = getCleanButtonText(btn);
@@ -821,27 +937,29 @@
     };
 
     if (PLATFORM === "Gemini") {
-      // 1) Check ALL matching direct Gemini selectors and pick the one that is ACTUALLY VISIBLE
       const geminiDirect = [
+        "button[aria-label*='Open mode picker' i]",
         "button[data-test-id='bard-mode-menu-button']",
         "bard-mode-switcher button",
         "input-area-v2 bard-mode-switcher button"
       ];
       for (const sel of geminiDirect) {
         const candidates = Array.from(document.querySelectorAll(sel));
-        const visible = candidates.find(
-          (el) => !el.closest("#ai-router-hud") && !isInsideSidebar(el) && isElementVisible(el)
-        );
+        const visible = candidates.find(isClickableBtn);
         if (visible) return visible;
       }
 
-      // 2) Search inside the prompt composer box
+      const pillContainers = Array.from(
+        document.querySelectorAll("[data-test-id='logo-pill-label-container'], .logo-pill-label-container")
+      );
+      for (const pill of pillContainers) {
+        const btn = pill.closest("button, [role='button']");
+        if (isClickableBtn(btn)) return btn;
+      }
+
       const composer = getPromptComposerContainer();
       if (composer) {
         const composerBtns = Array.from(composer.querySelectorAll("button, [role='button']")).filter(isUsablePickerBtn);
-
-        const keywordHit = composerBtns.find((b) => looksLikeModelLabel(getCleanButtonText(b)));
-        if (keywordHit) return keywordHit;
 
         if (dynamicState.models?.length > 0) {
           const cachedHit = composerBtns.find((b) =>
@@ -850,23 +968,21 @@
           if (cachedHit) return cachedHit;
         }
 
+        const keywordHit = composerBtns.find((b) => looksLikeModelLabel(getCleanButtonText(b)));
+        if (keywordHit) return keywordHit;
+
         const dropdownHit = composerBtns.find((b) => {
           const hasMenu =
             b.getAttribute("aria-haspopup") === "menu" ||
             b.getAttribute("aria-haspopup") === "listbox" ||
             b.hasAttribute("aria-expanded");
-          const hasIcon = Boolean(b.querySelector("mat-icon, svg, [fonticon*='arrow'], [fonticon*='expand']"));
+          const hasIcon = Boolean(b.querySelector("mat-icon, gem-icon, svg, [fonticon*='arrow'], [fonticon*='expand']"));
           return hasMenu || hasIcon;
         });
         if (dropdownHit) return dropdownHit;
       }
 
-      // 3) Fallback: anywhere visible on main page (covers narrow-screen top-left header too)
       const allBtns = Array.from(document.querySelectorAll("button, [role='button']")).filter(isUsablePickerBtn);
-
-      const pageKeywordHit = allBtns.find((b) => looksLikeModelLabel(getCleanButtonText(b)));
-      if (pageKeywordHit) return pageKeywordHit;
-
       if (dynamicState.models?.length > 0) {
         const pageCachedHit = allBtns.find((b) =>
           dynamicState.models.some((m) => modelMatchesPickerText(m, getCleanButtonText(b)))
@@ -874,7 +990,7 @@
         if (pageCachedHit) return pageCachedHit;
       }
 
-      return null;
+      return allBtns.find((b) => looksLikeModelLabel(getCleanButtonText(b))) || null;
     }
 
     // ChatGPT model switcher
@@ -884,9 +1000,7 @@
     ];
     for (const sel of chatgptDirect) {
       const candidates = Array.from(document.querySelectorAll(sel));
-      const visible = candidates.find(
-        (el) => !el.closest("#ai-router-hud") && !isInsideSidebar(el) && isElementVisible(el)
-      );
+      const visible = candidates.find(isClickableBtn);
       if (visible) return visible;
     }
 
@@ -910,11 +1024,16 @@
   }
 
   function simulateHover(el) {
-    el.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }));
-    el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
-    el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
-    el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    el.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    const targets = [el];
+    const inner = el?.querySelector?.(":scope > gem-menu-item-content");
+    if (inner) targets.push(inner);
+    for (const t of targets) {
+      t.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true, pointerType: "mouse" }));
+      t.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }));
+      t.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+      t.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      t.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    }
   }
 
   async function clickMenuOption(el) {
@@ -922,25 +1041,192 @@
       el.scrollIntoView({ block: "nearest" });
     } catch (_) {}
     el.click();
-    await wait(160);
-    if (document.contains(el) && isElementVisible(el)) {
-      simulateClick(el);
-      await wait(160);
+    await wait(200);
+    if (!document.contains(el) || !isElementVisible(el)) return;
+    if (el.getAttribute("aria-checked") === "true" || el.classList.contains("selected")) return;
+    const inner = el.querySelector?.(":scope > gem-menu-item-content");
+    if (inner) {
+      inner.click();
+      await wait(200);
+      if (!document.contains(el) || !isElementVisible(el) || el.getAttribute("aria-checked") === "true") return;
     }
+    simulateClick(inner || el);
+    await wait(200);
+  }
+
+  async function waitForMenuClosed(maxMs = 600) {
+    const start = Date.now();
+    while (Date.now() - start < maxMs) {
+      if (getOpenMenuContainers().length === 0) return true;
+      await wait(50);
+    }
+    return getOpenMenuContainers().length === 0;
+  }
+
+  async function waitForPickerModelUpdate(targetModelName, maxMs = 950) {
+    const targetModelObj =
+      (dynamicState.models || []).find((m) => stripParens(m.name) === stripParens(targetModelName)) || {
+        name: targetModelName
+      };
+    const start = Date.now();
+    while (Date.now() - start < maxMs) {
+      const btn = findModelPickerButton();
+      if (btn && modelMatchesPickerText(targetModelObj, getCleanButtonText(btn))) {
+        return true;
+      }
+      await wait(60);
+    }
+    return false;
+  }
+
+  function isInlineExpandable(el) {
+    if (!el) return false;
+    const hasPopup = el.getAttribute?.("aria-haspopup");
+    if (hasPopup === "true" || hasPopup === "menu" || hasPopup === "listbox") {
+      return false;
+    }
+    if (el.classList?.contains("expandable")) return true;
+    if (el.querySelector?.(".expand-content")) return true;
+    const expandIcon = el.querySelector?.(
+      "mat-icon[fonticon='expand_more'], mat-icon[fonticon='expand_less'], [data-mat-icon-name='expand_more'], [data-mat-icon-name='expand_less']"
+    );
+    return Boolean(expandIcon);
+  }
+
+  function getInlineChildItems(parentEl) {
+    if (!parentEl) return [];
+    const scope = parentEl.querySelector?.(".expand-content") || parentEl;
+    const nodes = Array.from(
+      scope.querySelectorAll(
+        "gem-menu-item, [role='menuitemradio'], [role='menuitem'], [role='option'], button"
+      )
+    ).filter((el) => {
+      if (el === parentEl || el.closest("#ai-router-hud")) return false;
+      if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
+      return true;
+    });
+
+    const parentLabel = normalize(
+      (parentEl.querySelector?.(":scope > gem-menu-item-content .label")?.textContent || "").trim()
+    );
+    const seen = new Set();
+    const out = [];
+
+    for (const el of nodes) {
+      const content = el.querySelector?.(":scope > gem-menu-item-content") || el;
+      const labelEl = content.querySelector?.(".label");
+      const subEl = content.querySelector?.(".sublabel");
+      const name = (labelEl?.textContent || el.innerText || "")
+        .split("\n")[0]
+        .replace(/\s+/g, " ")
+        .trim();
+      const desc = (subEl?.textContent || "").replace(/\s+/g, " ").trim();
+      const lowerName = normalize(name);
+      if (!lowerName || (parentLabel && lowerName === parentLabel) || seen.has(lowerName)) continue;
+      seen.add(lowerName);
+      out.push({
+        el,
+        name,
+        desc,
+        lowerName,
+        lowerFull: normalize(`${name} ${desc}`)
+      });
+    }
+    return out;
+  }
+
+  function isInlineExpanded(el) {
+    if (!el) return false;
+    const ariaExp = el.getAttribute?.("aria-expanded");
+    if (ariaExp === "false") return false;
+
+    const children = getInlineChildItems(el);
+    if (children.length === 0) return false;
+
+    if (ariaExp === "true" || el.classList?.contains("expanded")) {
+      return true;
+    }
+
+    const box = el.querySelector?.(".expand-content");
+    if (box && box.getBoundingClientRect().height >= 24) return true;
+    return false;
+  }
+
+  async function waitForInlineChildrenVisible(triggerEl, maxMs = 700) {
+    const start = Date.now();
+    while (Date.now() - start < maxMs) {
+      if (isInlineExpanded(triggerEl)) {
+        await wait(140);
+        return true;
+      }
+      await wait(50);
+    }
+    return isInlineExpanded(triggerEl);
+  }
+
+  async function ensureInlineExpanded(triggerEl) {
+    if (isInlineExpanded(triggerEl)) return true;
+
+    triggerEl.click();
+    if (await waitForInlineChildrenVisible(triggerEl, 700)) return true;
+
+    const contentEl = triggerEl.querySelector?.(":scope > gem-menu-item-content");
+    if (contentEl && triggerEl.getAttribute?.("aria-expanded") !== "true") {
+      contentEl.click();
+      if (await waitForInlineChildrenVisible(triggerEl, 700)) return true;
+    }
+
+    if (triggerEl.getAttribute?.("aria-expanded") !== "true") {
+      simulateClick(contentEl || triggerEl);
+      return await waitForInlineChildrenVisible(triggerEl, 700);
+    }
+
+    return isInlineExpanded(triggerEl);
+  }
+
+  async function clickInlineRadioOption(el, expectedSubNorm) {
+    try {
+      el.scrollIntoView({ block: "nearest" });
+    } catch (_) {}
+
+    const isApplied = () => {
+      if (!document.contains(el)) return true;
+      if (el.getAttribute("aria-checked") === "true" || el.classList.contains("selected")) return true;
+      const btn = findModelPickerButton();
+      if (btn && expectedSubNorm && getCleanButtonText(btn).split(/\s+/).includes(expectedSubNorm)) {
+        return true;
+      }
+      return false;
+    };
+
+    el.click();
+    await wait(250);
+    if (isApplied()) return true;
+
+    const contentEl = el.querySelector?.(":scope > gem-menu-item-content");
+    if (contentEl) {
+      contentEl.click();
+      await wait(250);
+      if (isApplied()) return true;
+    }
+
+    simulateClick(contentEl || el);
+    await wait(250);
+    return isApplied();
   }
 
   function containerHasExpectedItem(containers, pickerBtn, expectedName) {
     const items = extractMenuItemsFromContainers(containers, pickerBtn);
     if (items.length === 0) return false;
     if (expectedName) {
-      const exp = normalize(expectedName);
+      const exp = stripParens(expectedName);
       if (items.some((i) => i.lowerName === exp || i.lowerName.includes(exp) || i.lowerFull.includes(exp))) {
         return true;
       }
     }
     if (dynamicState.models?.length > 0) {
-      const knownNames = dynamicState.models.map((m) => normalize(m.name));
-      if (items.some((i) => knownNames.some((kn) => i.lowerName === kn || i.lowerName.includes(kn)))) {
+      const knownNames = dynamicState.models.map((m) => stripParens(m.name));
+      if (items.some((i) => knownNames.some((kn) => kn && (i.lowerName === kn || i.lowerName.includes(kn))))) {
         return true;
       }
     }
@@ -955,17 +1241,17 @@
 
     const existingSet = new Set(initialContainers);
 
-    const waitForNewMenu = async (maxMs = 900) => {
+    const waitForNewMenu = async (maxMs = 1000) => {
       const start = Date.now();
       while (Date.now() - start < maxMs) {
         const current = getOpenMenuContainers();
         const fresh = current.filter((c) => !existingSet.has(c));
         if (fresh.length > 0 && extractMenuItemsFromContainers(fresh, pickerBtn).length > 0) {
-          await wait(180);
+          await wait(200);
           return true;
         }
         if (current.length > 0 && containerHasExpectedItem(current, pickerBtn, expectedName)) {
-          await wait(180);
+          await wait(200);
           return true;
         }
         await wait(60);
@@ -977,10 +1263,13 @@
       pickerBtn.focus({ preventScroll: true });
     } catch (_) {}
     pickerBtn.click();
-    if (await waitForNewMenu(900)) return true;
+    if (await waitForNewMenu(1000)) return true;
 
     simulateClick(pickerBtn);
-    if (await waitForNewMenu(900)) return true;
+    if (await waitForNewMenu(1000)) return true;
+
+    pickerBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+    if (await waitForNewMenu(700)) return true;
 
     return false;
   }
@@ -1005,34 +1294,32 @@
     }
   }
 
-  function hasSubmenuIndicator(el, lowerName) {
-    const knownSubmenuNames = [
-      "thinking level", "reasoning effort", "effort", "thinking depth",
-      "more models", "legacy models", "other models", "additional models", "older models"
-    ];
-    if (knownSubmenuNames.some((k) => lowerName === k || lowerName.includes(k))) {
-      return true;
-    }
+  function hasSubmenuIndicator(el) {
+    if (isInlineExpandable(el)) return true;
 
+    const hasPopup = el.getAttribute("aria-haspopup");
     if (
-      el.getAttribute("aria-haspopup") === "menu" ||
-      el.getAttribute("aria-haspopup") === "listbox" ||
+      hasPopup === "true" ||
+      hasPopup === "menu" ||
+      hasPopup === "listbox" ||
       el.hasAttribute("aria-expanded") ||
       el.classList.contains("mat-mdc-menu-trigger") ||
       el.classList.contains("mat-menu-trigger") ||
-      (el.hasAttribute("data-radix-collection-item") && el.getAttribute("aria-haspopup"))
+      (el.hasAttribute("data-radix-collection-item") && hasPopup && hasPopup !== "false")
     ) {
       return true;
     }
 
-    const matIcons = Array.from(el.querySelectorAll("mat-icon, [fonticon]"));
+    const matIcons = Array.from(el.querySelectorAll("mat-icon, gem-icon, [fonticon]"));
     for (const ic of matIcons) {
       const iconName = normalize((ic.getAttribute("fonticon") || "") + " " + (ic.textContent || ""));
       if (
         iconName.includes("chevron_right") ||
         iconName.includes("arrow_right") ||
         iconName.includes("navigate_next") ||
-        iconName.includes("keyboard_arrow_right")
+        iconName.includes("keyboard_arrow_right") ||
+        iconName.includes("expand_more") ||
+        iconName.includes("expand_less")
       ) {
         return true;
       }
@@ -1041,7 +1328,36 @@
     return false;
   }
 
-  function extractMenuItemsFromContainers(containers, pickerBtn, excludeNamesSet = null) {
+  function extractItemLabelAndDesc(el, ignoredTokens) {
+    const headerScope = el.querySelector?.(":scope > gem-menu-item-content") || el;
+    const labelEl = headerScope.querySelector?.(".label");
+    if (labelEl) {
+      const name = (labelEl.textContent || "").replace(/\s+/g, " ").trim();
+      const subEl = headerScope.querySelector?.(".sublabel");
+      const desc = (subEl?.textContent || "").replace(/\s+/g, " ").trim();
+      if (name) {
+        return { name, desc, cleanLines: desc ? [name, desc] : [name] };
+      }
+    }
+
+    const rawLines = (headerScope.innerText || "")
+      .split("\n")
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+
+    const cleanLines = rawLines.filter((l) => !ignoredTokens.has(normalize(l)));
+    if (cleanLines.length === 0) return null;
+
+    return {
+      name: cleanLines[0],
+      desc: cleanLines.slice(1).join(" - "),
+      cleanLines
+    };
+  }
+
+  function extractMenuItemsFromContainers(containers, pickerBtn, excludeNamesSet = null, options = {}) {
+    const includeExpandContent = Boolean(options.includeExpandContent);
+
     const skipExactOrPrefix = [
       "upgrade", "get plus", "get pro", "get go", "subscribe", "sign up",
       "temporary chat", "share", "settings", "help", "feedback",
@@ -1053,7 +1369,7 @@
     const ignoredTokens = new Set([
       "check", "done", "✓", "▸", "›", ">",
       "chevron_right", "arrow_right", "navigate_next",
-      "keyboard_arrow_right", "expand_more", "keyboard_arrow_down"
+      "keyboard_arrow_right", "expand_more", "expand_less", "keyboard_arrow_down"
     ]);
 
     const seen = new Set();
@@ -1062,16 +1378,21 @@
     for (const root of containers) {
       const items = Array.from(
         root.querySelectorAll(
-          "button, [role='menuitem'], [role='menuitemradio'], [role='option'], mat-option, .mat-mdc-menu-item, [mat-menu-item]"
+          "gem-menu-item, button, [role='menuitem'], [role='menuitemradio'], [role='option'], mat-option, .mat-mdc-menu-item, [mat-menu-item]"
         )
       );
 
       for (const el of items) {
         if (el === pickerBtn || el.closest("#ai-router-hud")) continue;
-        if (el.querySelector("[role='menuitem'], [role='menuitemradio'], [role='option']")) continue;
+        if (!includeExpandContent && el.closest(".expand-content")) continue;
+
+        const expandable = isInlineExpandable(el);
+        if (!expandable && el.querySelector("[role='menuitem'], [role='menuitemradio'], [role='option']")) {
+          continue;
+        }
 
         const r = el.getBoundingClientRect();
-        if (r.width < 24 || r.height < 16 || r.height > 150) continue;
+        if (r.width < 24 || r.height < 16 || (!expandable && r.height > 150)) continue;
 
         const isDisabled =
           el.disabled ||
@@ -1079,18 +1400,10 @@
           el.classList.contains("mat-mdc-menu-item-disabled");
         if (isDisabled) continue;
 
-        const rawLines = (el.innerText || "")
-          .split("\n")
-          .map((l) => l.replace(/\s+/g, " ").trim())
-          .filter(Boolean);
+        const parsed = extractItemLabelAndDesc(el, ignoredTokens);
+        if (!parsed) continue;
 
-        if (rawLines.length === 0) continue;
-
-        const cleanLines = rawLines.filter((l) => !ignoredTokens.has(normalize(l)));
-        if (cleanLines.length === 0) continue;
-
-        const name = cleanLines[0];
-        const desc = cleanLines.slice(1).join(" - ");
+        const { name, desc, cleanLines } = parsed;
         const lowerName = normalize(name);
         const lowerFull = normalize(cleanLines.join(" "));
 
@@ -1107,7 +1420,7 @@
             desc,
             lowerName,
             lowerFull,
-            isSubmenuTrigger: hasSubmenuIndicator(el, lowerName)
+            isSubmenuTrigger: expandable || hasSubmenuIndicator(el)
           });
         }
       }
@@ -1134,26 +1447,47 @@
     return childItems.length > 0 && matches >= Math.min(2, childItems.length);
   }
 
-  async function openSubmenuAndCaptureNewItems(triggerEl, parentNamesSet, pickerBtn) {
-    const beforeContainers = new Set(getOpenMenuContainers());
+  async function openPopupSubmenuContainers(triggerEl, beforeContainersSet) {
+    const getFresh = () => getOpenMenuContainers().filter((c) => !beforeContainersSet.has(c));
 
     simulateHover(triggerEl);
-    await wait(300);
+    await wait(320);
+    let fresh = getFresh();
+    if (fresh.length > 0) return fresh;
 
-    let afterContainers = getOpenMenuContainers();
-    let newContainers = afterContainers.filter((c) => !beforeContainers.has(c));
+    triggerEl.click();
+    await wait(320);
+    fresh = getFresh();
+    if (fresh.length > 0) return fresh;
 
-    if (newContainers.length === 0) {
-      triggerEl.click();
-      await wait(320);
-      afterContainers = getOpenMenuContainers();
-      newContainers = afterContainers.filter((c) => !beforeContainers.has(c));
+    const inner = triggerEl.querySelector?.(":scope > gem-menu-item-content");
+    if (inner) {
+      inner.click();
+      await wait(300);
+      fresh = getFresh();
+      if (fresh.length > 0) return fresh;
     }
+
+    simulateClick(inner || triggerEl);
+    await wait(300);
+    return getFresh();
+  }
+
+  async function openSubmenuAndCaptureNewItems(triggerEl, parentNamesSet, pickerBtn) {
+    if (isInlineExpandable(triggerEl)) {
+      await ensureInlineExpanded(triggerEl);
+      return getInlineChildItems(triggerEl).filter(
+        (c) => !parentNamesSet || !parentNamesSet.has(c.lowerName)
+      );
+    }
+
+    const beforeContainers = new Set(getOpenMenuContainers());
+    const newContainers = await openPopupSubmenuContainers(triggerEl, beforeContainers);
 
     if (newContainers.length > 0) {
       return extractMenuItemsFromContainers(newContainers, pickerBtn, parentNamesSet);
     }
-    return extractMenuItemsFromContainers(afterContainers, pickerBtn, parentNamesSet);
+    return extractMenuItemsFromContainers(getOpenMenuContainers(), pickerBtn, parentNamesSet);
   }
 
   async function scrapeFullMenuHierarchy(pickerBtn) {
@@ -1234,11 +1568,12 @@
 
   function buildLocalFallbackMapping(models, subOptions) {
     if (!models || models.length === 0) return null;
-    const primarySub = subOptions && subOptions.length > 0 ? subOptions[0] : null;
+    const primarySub = subOptions && subOptions.length > 0 && subOptions[0].options?.length ? subOptions[0] : null;
+
     const pickSub = (tier) => {
-      if (!primarySub || !primarySub.options?.length) return { sub_group: null, sub_option: null };
+      if (!primarySub) return { sub_group: null, sub_option: null };
       const opts = primarySub.options;
-      const idx = tier === "SIMPLE" ? 0 : tier === "MEDIUM" ? Math.floor(opts.length / 2) : opts.length - 1;
+      const idx = getTierIndex(tier, opts.length);
       return { sub_group: primarySub.group, sub_option: opts[idx].name };
     };
 
@@ -1272,7 +1607,10 @@
     });
 
     if (resp?.ok && resp?.mapping?.SIMPLE?.model) {
-      return { mapping: resp.mapping, source: resp.source || "llm" };
+      return {
+        mapping: sanitizeMapping(resp.mapping, models, subOptions),
+        source: resp.source || "llm"
+      };
     }
     return {
       mapping: buildLocalFallbackMapping(models, subOptions),
@@ -1282,6 +1620,8 @@
 
   function formatEntryLabel(entry) {
     if (!entry?.model) return "-";
+    const cap = dynamicState.capabilities?.[stripParens(entry.model)];
+    if (cap && cap.hasSub === false) return entry.model;
     return entry.sub_option ? `${entry.model} • ${entry.sub_option}` : entry.model;
   }
 
@@ -1320,10 +1660,11 @@
             { name: "ChatGPT Think", desc: "Think ON", parent_menu: null }
           ],
           subOptions: [],
+          capabilities: {},
           source: "local",
           updatedAt: Date.now()
         };
-        setStatus("Ready (Free tier: Think toggle) ✓");
+        setStatus("Ready (Think toggle mode) ✓");
         showDetectedSummary();
         return;
       }
@@ -1331,7 +1672,7 @@
       return;
     }
 
-    console.log(`[AI Router] Model picker detected: "${getCleanButtonText(pickerBtn)}"`);
+    console.log(`[AI Router ${ROUTER_VERSION}] Model picker detected: "${getCleanButtonText(pickerBtn)}"`);
 
     if (!force && dynamicState.mapping && dynamicState.models.length > 0) {
       const age = Date.now() - (dynamicState.updatedAt || 0);
@@ -1339,14 +1680,14 @@
       const pickerStillKnown = dynamicState.models.some((m) => modelMatchesPickerText(m, currentTxt));
       if (age < CACHE_TTL_MS && pickerStillKnown) {
         const subCount = (dynamicState.subOptions || []).reduce((a, g) => a + (g.options?.length || 0), 0);
-        setStatus(`Ready (${dynamicState.models.length} models, ${subCount} sub-opts) ✓`);
+        setStatus(`Ready (${dynamicState.models.length} models${subCount ? `, ${subCount} sub-opts` : ""}) ✓`);
         showDetectedSummary();
         return;
       }
     }
 
     isScanning = true;
-    setStatus(`Scanning ${PLATFORM} models & sub-menus...`);
+    setStatus(`Scanning ${PLATFORM} models...`);
 
     let scraped = { models: [], subOptions: [] };
     try {
@@ -1358,7 +1699,7 @@
       document.documentElement.classList.remove("ai-router-silent-scan");
     }
 
-    console.log(`[AI Router] Scraped ${PLATFORM}:`, scraped);
+    console.log(`[AI Router ${ROUTER_VERSION}] Scraped ${PLATFORM}:`, scraped);
 
     if (scraped.models.length === 0) {
       isScanning = false;
@@ -1367,21 +1708,22 @@
     }
 
     const subCount = scraped.subOptions.reduce((a, g) => a + g.options.length, 0);
-    setStatus(`AI mapping ${scraped.models.length} models & ${subCount} sub-opts...`);
+    setStatus(`AI mapping ${scraped.models.length} models${subCount ? ` & ${subCount} sub-opts` : ""}...`);
     const { mapping, source } = await mapModelsWithAI(scraped.models, scraped.subOptions);
 
     if (mapping) {
       dynamicState = {
-        mapping,
+        mapping: sanitizeMapping(mapping, scraped.models, scraped.subOptions),
         models: scraped.models,
         subOptions: scraped.subOptions,
+        capabilities: {},
         source,
         updatedAt: Date.now()
       };
-      chrome.storage?.local?.set({ [STORAGE_KEY]: dynamicState });
+      saveDynamicState();
 
       const tag = source === "llm" ? "AI" : "Local";
-      setStatus(`Mapped ${scraped.models.length} models + ${subCount} sub-opts (${tag}) ✓`);
+      setStatus(`Mapped ${scraped.models.length} models${subCount ? ` + ${subCount} sub-opts` : ""} (${tag}) ✓`);
       showDetectedSummary();
     } else {
       setStatus("Model mapping failed");
@@ -1421,17 +1763,22 @@
   function getTierTargets(tier) {
     if (dynamicState.mapping && dynamicState.mapping[tier]?.model) {
       const entry = dynamicState.mapping[tier];
+      const modelKey = stripParens(entry.model);
+      const cap = dynamicState.capabilities?.[modelKey];
+      const allowSub = !(cap && cap.hasSub === false);
+      const subGroup = allowSub ? entry.sub_group || cap?.group || null : null;
+      const subOption = allowSub ? entry.sub_option || null : null;
       return {
         modelName: entry.model,
         parentMenu: entry.parent_menu || null,
-        subGroup: entry.sub_group || null,
-        subOption: entry.sub_option || null,
-        label: formatEntryLabel(entry)
+        subGroup,
+        subOption,
+        label: formatEntryLabel({ model: entry.model, sub_option: subOption })
       };
     }
 
     return {
-      modelName: tier === "HIGH" ? "Pro" : tier === "MEDIUM" ? "Auto" : "Fast",
+      modelName: "",
       parentMenu: null,
       subGroup: null,
       subOption: null,
@@ -1492,12 +1839,14 @@
     if (!pickerBtn) return false;
 
     const target = getTierTargets(tier);
+    if (!target.modelName) return false;
+
     const currentLabel = getCleanButtonText(pickerBtn);
-    const targetNorm = normalize(target.modelName);
+    const targetNorm = stripParens(target.modelName);
 
     const detectedCurrent = detectCurrentModelFromPicker(currentLabel);
     if (detectedCurrent) {
-      return normalize(detectedCurrent) !== targetNorm;
+      return stripParens(detectedCurrent) !== targetNorm;
     }
     return !currentLabel.includes(targetNorm);
   }
@@ -1505,15 +1854,23 @@
   function needsSubOptionSwitch(tier) {
     checkRouteChange();
     const target = getTierTargets(tier);
-    if (!target.subGroup || !target.subOption) return false;
+    if (!target.modelName) return false;
 
-    const pickerBtn = findModelPickerButton();
-    const currentLabel = getCleanButtonText(pickerBtn);
-    const targetSubNorm = normalize(target.subOption);
-    const expectedKey = `${normalize(target.modelName)}::${targetSubNorm}`;
+    const modelKey = stripParens(target.modelName);
+    const cap = dynamicState.capabilities?.[modelKey];
+    if (cap && cap.hasSub === false) return false;
 
-    if (currentLabel.includes(targetSubNorm) && !needsModelSwitch(tier)) return false;
-    if (lastAppliedSubKey === expectedKey && !needsModelSwitch(tier)) return false;
+    const expectedTierKey = `${modelKey}::${tier}`;
+    if (lastAppliedSubKey === expectedTierKey && !needsModelSwitch(tier)) return false;
+
+    if (target.subOption) {
+      const pickerBtn = findModelPickerButton();
+      const currentLabel = getCleanButtonText(pickerBtn);
+      const targetSubNorm = normalize(target.subOption);
+      const labelWords = currentLabel.split(/\s+/);
+      if (labelWords.includes(targetSubNorm) && !needsModelSwitch(tier)) return false;
+    }
+
     return true;
   }
 
@@ -1531,18 +1888,19 @@
     return needsModelSwitch(tier) || needsSubOptionSwitch(tier);
   }
 
-  function matchItemFromList(targetName, items, siblingNames = []) {
-    const targetNorm = normalize(targetName);
-    const longerSiblings = siblingNames
-      .map((s) => normalize(s))
-      .filter((s) => s !== targetNorm && s.includes(targetNorm));
+  function matchSingleCandidate(targetNorm, items, siblingNames = []) {
+    if (!targetNorm) return null;
 
-    const exact = items.find((i) => i.lowerName === targetNorm);
+    const longerSiblings = siblingNames
+      .map((s) => stripParens(s))
+      .filter((s) => s && s !== targetNorm && s.includes(targetNorm));
+
+    const exact = items.find((i) => i.lowerName === targetNorm || stripParens(i.name) === targetNorm);
     if (exact) return exact.el;
 
     const starts = items.find(
       (i) =>
-        i.lowerName.startsWith(targetNorm) &&
+        (i.lowerName.startsWith(targetNorm) || stripParens(i.name).startsWith(targetNorm)) &&
         !longerSiblings.some((other) => i.lowerName.includes(other))
     );
     if (starts) return starts.el;
@@ -1558,65 +1916,154 @@
     const fullMatch = sorted.find(
       (i) =>
         i.lowerFull.includes(targetNorm) &&
-        !longerSiblings.some((other) => i.lowerFull.includes(other))
+        !longerSiblings.some((other) => i.lowerName.includes(other))
     );
     return fullMatch ? fullMatch.el : null;
   }
 
-  function findOptionElementByName(targetName, containers, pickerBtn, siblingNames = []) {
-    const items = extractMenuItemsFromContainers(containers, pickerBtn);
+  function matchItemFromList(targetName, items, siblingNames = []) {
+    const rawNorm = normalize(targetName);
+    const hit = matchSingleCandidate(rawNorm, items, siblingNames);
+    if (hit) return hit;
+
+    const baseNorm = stripParens(targetName);
+    if (baseNorm && baseNorm !== rawNorm) {
+      return matchSingleCandidate(baseNorm, items, siblingNames);
+    }
+    return null;
+  }
+
+  function findOptionElementByName(targetName, containers, pickerBtn, siblingNames = [], options = {}) {
+    const items = extractMenuItemsFromContainers(containers, pickerBtn, null, options);
     const hit = matchItemFromList(targetName, items, siblingNames);
     if (hit) return hit;
 
     const cdkRoot = document.querySelector(".cdk-overlay-container");
     if (cdkRoot) {
-      const fallbackItems = extractMenuItemsFromContainers([cdkRoot], pickerBtn);
+      const fallbackItems = extractMenuItemsFromContainers([cdkRoot], pickerBtn, null, options);
       const fallbackHit = matchItemFromList(targetName, fallbackItems, siblingNames);
       if (fallbackHit) return fallbackHit;
     }
 
-    console.warn(
-      `[AI Router] Could not match "${targetName}". Visible menu items:`,
-      items.map((i) => i.name)
-    );
     return null;
   }
 
   async function selectFromNestedMenu(parentMenuName, childName, pickerBtn, siblingNames) {
-    const opened = await openModelMenu(pickerBtn, parentMenuName);
-    if (!opened) return false;
+    const livePicker = findModelPickerButton() || pickerBtn;
+    const opened = await openModelMenu(livePicker, parentMenuName);
+    if (!opened) return { ok: false, supported: true };
 
     const rootContainers = getOpenMenuContainers();
-    const parentEl = findOptionElementByName(parentMenuName, rootContainers, pickerBtn);
+    const parentEl = findOptionElementByName(parentMenuName, rootContainers, livePicker);
+
     if (!parentEl) {
-      await closeAllMenus(pickerBtn);
-      return false;
+      await closeAllMenus(livePicker);
+      return { ok: false, supported: false };
     }
 
+    // Inline accordion submenu
+    if (isInlineExpandable(parentEl)) {
+      const expanded = await ensureInlineExpanded(parentEl);
+      if (!expanded) {
+        await closeAllMenus(livePicker);
+        return { ok: false, supported: false };
+      }
+
+      const childItems = getInlineChildItems(parentEl);
+      if (childItems.length === 0) {
+        await closeAllMenus(livePicker);
+        return { ok: false, supported: false };
+      }
+
+      const childEl = matchItemFromList(childName, childItems, siblingNames);
+      if (childEl) {
+        if (childEl.getAttribute("aria-checked") === "true" || childEl.classList.contains("selected")) {
+          await closeAllMenus(livePicker);
+          return { ok: true, supported: true, chosenName: childName, groupName: parentMenuName };
+        }
+        const ok = await clickInlineRadioOption(childEl, normalize(childName));
+        await wait(160);
+        await closeAllMenus(findModelPickerButton() || livePicker);
+        return { ok, supported: true, chosenName: childName, groupName: parentMenuName };
+      }
+
+      await closeAllMenus(livePicker);
+      return { ok: false, supported: true };
+    }
+
+    // Standard hover / popup submenu
     const beforeContainers = new Set(rootContainers);
-    simulateHover(parentEl);
-    await wait(300);
-
-    let afterContainers = getOpenMenuContainers();
-    let subContainers = afterContainers.filter((c) => !beforeContainers.has(c));
-
-    if (subContainers.length === 0) {
-      parentEl.click();
-      await wait(320);
-      afterContainers = getOpenMenuContainers();
-      subContainers = afterContainers.filter((c) => !beforeContainers.has(c));
-    }
-
-    const searchContainers = subContainers.length > 0 ? subContainers : afterContainers;
-    const childEl = findOptionElementByName(childName, searchContainers, pickerBtn, siblingNames);
+    const subContainers = await openPopupSubmenuContainers(parentEl, beforeContainers);
+    const searchContainers = subContainers.length > 0 ? subContainers : getOpenMenuContainers();
+    const childEl = findOptionElementByName(childName, searchContainers, livePicker, siblingNames);
 
     if (childEl) {
+      if (childEl.getAttribute("aria-checked") === "true" || childEl.classList.contains("selected")) {
+        await closeAllMenus(livePicker);
+        return { ok: true, supported: true, chosenName: childName, groupName: parentMenuName };
+      }
       await clickMenuOption(childEl);
-      return true;
+      await wait(160);
+      await closeAllMenus(findModelPickerButton() || livePicker);
+      return { ok: true, supported: true, chosenName: childName, groupName: parentMenuName };
     }
 
-    await closeAllMenus(pickerBtn);
-    return false;
+    await closeAllMenus(livePicker);
+    return { ok: false, supported: true };
+  }
+
+  async function selectDynamicSubOptionByTier(tier, pickerBtn) {
+    const livePicker = findModelPickerButton() || pickerBtn;
+    const opened = await openModelMenu(livePicker);
+    if (!opened) return { ok: false, supported: true };
+    await wait(160);
+
+    const rootContainers = getOpenMenuContainers();
+    const rootItems = extractMenuItemsFromContainers(rootContainers, livePicker);
+    const rootNamesSet = new Set(rootItems.map((i) => i.lowerName));
+    const triggers = rootItems.filter((i) => i.isSubmenuTrigger);
+
+    if (triggers.length === 0) {
+      await closeAllMenus(livePicker);
+      return { ok: false, supported: false };
+    }
+
+    for (const trig of triggers) {
+      const childItems = await openSubmenuAndCaptureNewItems(trig.el, rootNamesSet, livePicker);
+      if (childItems.length === 0) continue;
+
+      if (!isEffortOrSettingSubmenu(trig.name, childItems) && !isInlineExpandable(trig.el)) {
+        continue;
+      }
+
+      const idx = getTierIndex(tier, childItems.length);
+      const chosen = childItems[idx];
+      if (!chosen) continue;
+
+      let ok = false;
+      if (chosen.el.getAttribute("aria-checked") === "true" || chosen.el.classList.contains("selected")) {
+        ok = true;
+      } else if (isInlineExpandable(trig.el)) {
+        ok = await clickInlineRadioOption(chosen.el, normalize(chosen.name));
+      } else {
+        await clickMenuOption(chosen.el);
+        ok = true;
+      }
+
+      await wait(160);
+      await closeAllMenus(findModelPickerButton() || livePicker);
+
+      return {
+        ok,
+        supported: true,
+        groupName: trig.name,
+        chosenName: chosen.name,
+        allOptions: childItems.map((c) => ({ name: c.name, desc: c.desc }))
+      };
+    }
+
+    await closeAllMenus(livePicker);
+    return { ok: false, supported: false };
   }
 
   async function attemptModelSwitch(tier, onDone) {
@@ -1646,6 +2093,12 @@
       return;
     }
 
+    if (!target.modelName) {
+      setStatus("Models not mapped yet (click ↻)");
+      if (onDone) onDone();
+      return;
+    }
+
     if (!needsAnySwitch(tier)) {
       setStatus(`Already on ${target.label} ✓`);
       if (onDone) onDone();
@@ -1654,7 +2107,7 @@
 
     isSwitching = true;
     setStatus(`Switching to ${target.label}...`);
-    console.log(`[AI Router] Switching from "${getCleanButtonText(pickerBtn)}" -> "${target.label}"`);
+    console.log(`[AI Router ${ROUTER_VERSION}] Switching from "${getCleanButtonText(pickerBtn)}" -> "${target.label}"`);
 
     const allModelNames = (dynamicState.models || []).map((m) => m.name);
     let failReason = "";
@@ -1664,12 +2117,13 @@
 
       if (needsModelSwitch(tier)) {
         if (target.parentMenu) {
-          modelSwitchedOk = await selectFromNestedMenu(
+          const nestedRes = await selectFromNestedMenu(
             target.parentMenu,
             target.modelName,
             pickerBtn,
             allModelNames
           );
+          modelSwitchedOk = nestedRes.ok;
           if (!modelSwitchedOk) failReason = `Not in submenu: ${target.modelName}`;
         } else {
           const opened = await openModelMenu(pickerBtn, target.modelName);
@@ -1691,28 +2145,68 @@
             failReason = "Model menu did not open";
           }
         }
-        await wait(360);
+
+        if (modelSwitchedOk) {
+          await waitForMenuClosed(550);
+          await waitForPickerModelUpdate(target.modelName, 950);
+          await wait(180);
+          console.log(
+            `[AI Router ${ROUTER_VERSION}] Main model switched -> picker now: "${getCleanButtonText(findModelPickerButton())}"`
+          );
+        }
       }
 
-      if (modelSwitchedOk && target.subGroup && target.subOption && needsSubOptionSwitch(tier)) {
+      if (modelSwitchedOk && needsSubOptionSwitch(tier)) {
         const refreshedPicker = findModelPickerButton() || pickerBtn;
-        const groupObj = (dynamicState.subOptions || []).find(
-          (g) => normalize(g.group) === normalize(target.subGroup)
-        );
-        const siblingOpts = groupObj ? groupObj.options.map((o) => o.name) : [];
+        let subRes = null;
 
-        const subOk = await selectFromNestedMenu(
-          target.subGroup,
-          target.subOption,
-          refreshedPicker,
-          siblingOpts
-        );
+        if (target.subGroup && target.subOption) {
+          const groupObj = (dynamicState.subOptions || []).find(
+            (g) => normalize(g.group) === normalize(target.subGroup)
+          );
+          const siblingOpts = groupObj ? groupObj.options.map((o) => o.name) : [];
+          subRes = await selectFromNestedMenu(
+            target.subGroup,
+            target.subOption,
+            refreshedPicker,
+            siblingOpts
+          );
+        }
 
-        if (subOk) {
-          lastAppliedSubKey = `${normalize(target.modelName)}::${normalize(target.subOption)}`;
-          setStatus(`Switched to ${target.label} ✓`);
+        if (!subRes || !subRes.ok) {
+          subRes = await selectDynamicSubOptionByTier(tier, refreshedPicker);
+        }
+
+        const modelKey = stripParens(target.modelName);
+        if (!dynamicState.capabilities) dynamicState.capabilities = {};
+
+        if (!subRes.supported) {
+          dynamicState.capabilities[modelKey] = { hasSub: false };
+          saveDynamicState();
+          setStatus(`Switched to ${target.modelName} ✓`);
+        } else if (subRes.ok) {
+          dynamicState.capabilities[modelKey] = {
+            hasSub: true,
+            group: subRes.groupName || target.subGroup || null
+          };
+          if (subRes.allOptions?.length && subRes.groupName) {
+            const exists = (dynamicState.subOptions || []).some(
+              (g) => normalize(g.group) === normalize(subRes.groupName)
+            );
+            if (!exists) {
+              dynamicState.subOptions = [
+                ...(dynamicState.subOptions || []),
+                { group: subRes.groupName, options: subRes.allOptions }
+              ];
+            }
+          }
+          saveDynamicState();
+          lastAppliedSubKey = `${modelKey}::${tier}`;
+          console.log(
+            `[AI Router ${ROUTER_VERSION}] Dynamic sub-option -> "${subRes.chosenName}" (tier=${tier}), picker: "${getCleanButtonText(findModelPickerButton())}"`
+          );
+          setStatus(`Switched to ${target.modelName} • ${subRes.chosenName} ✓`);
         } else {
-          lastAppliedSubKey = `${normalize(target.modelName)}::${normalize(target.subOption)}`;
           setStatus(`Switched to ${target.modelName} ✓`);
         }
       } else if (modelSwitchedOk) {
@@ -1799,13 +2293,11 @@
         stableTicks += 1;
       }
 
-      // Reply එක ඇත්තටම ඉවර වෙලා 3s නිශ්චල වුණාම (නැත්නම් 20s fallback / 90s max)
       const finished = sawActivity && !generating && stableTicks >= 2;
       const fallbackDone = !sawActivity && elapsed >= 20000;
       const maxReached = elapsed >= 90000;
 
       if (finished || fallbackDone || maxReached) {
-        // Google usage counter එක update වෙන්න 4s ඉඳලා sync කරන්න
         postPromptSyncTimer = setTimeout(() => {
           postPromptSyncTimer = null;
           setStatus("Syncing usage...");
@@ -1892,16 +2384,17 @@
     if (e.key === "Enter" && !e.shiftKey) {
       const root = getPromptInputRoot(e.target);
       if (!root) return;
-      const text = getPromptText(root).trim();
-      if (!text) return;
+      const rawText = getPromptText(root).trim();
+      const effectiveText = rawText || (hasAttachedMedia() ? "Check this attached screenshot" : "");
+      if (!effectiveText) return;
 
       if (autoSwitchEnabled) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        await handleAutoSend(root, text);
+        await handleAutoSend(root, effectiveText);
       } else {
-        updateUI(text);
-        recordSubmission(lastTier, text);
+        updateUI(effectiveText);
+        recordSubmission(lastTier, effectiveText);
       }
     }
   }, true);
@@ -1909,21 +2402,22 @@
   document.addEventListener("click", async (e) => {
     if (Date.now() < bypassUntil || isSwitching || isScanning) return;
     const sendBtn = e.target.closest(
-      "button[data-testid='send-button'], button.send-button, button[aria-label*='Send' i]"
+      "button[data-testid='send-button'], button.send-button, button[aria-label*='Send' i], button[aria-label*='Submit' i]"
     );
     if (!sendBtn || sendBtn.closest("#ai-router-hud")) return;
 
     const inputEl = findActiveInput();
-    const text = getPromptText(inputEl).trim();
-    if (!text) return;
+    const rawText = getPromptText(inputEl).trim();
+    const effectiveText = rawText || (hasAttachedMedia() ? "Check this attached screenshot" : "");
+    if (!effectiveText) return;
 
     if (autoSwitchEnabled) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      await handleAutoSend(inputEl, text);
+      await handleAutoSend(inputEl, effectiveText);
     } else {
-      updateUI(text);
-      recordSubmission(lastTier, text);
+      updateUI(effectiveText);
+      recordSubmission(lastTier, effectiveText);
     }
   }, true);
 
